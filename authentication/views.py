@@ -10,7 +10,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
 
 from .models import User
-from .backends import CookieJWTAuthentication  # ← import from backends, not defined here
+from .backends import CookieJWTAuthentication
 
 # In-memory state store (use Redis/cache in production)
 PENDING_STATES = {}
@@ -39,7 +39,7 @@ def github_login(request):
 @permission_classes([AllowAny])
 @authentication_classes([])
 def github_callback(request):
-    code  = request.GET.get('code')
+    code = request.GET.get('code')
     state = request.GET.get('state')
 
     state_data = PENDING_STATES.pop(state, None)
@@ -72,8 +72,8 @@ def github_callback(request):
     user, created = User.objects.get_or_create(
         github_id=str(gh_user['id']),
         defaults={
-            'username':  gh_user['login'],
-            'email':     gh_user.get('email') or '',
+            'username':   gh_user['login'],
+            'email':      gh_user.get('email') or '',
             'avatar_url': gh_user.get('avatar_url', ''),
         }
     )
@@ -91,7 +91,7 @@ def github_callback(request):
     refresh = RefreshToken.for_user(user)
     refresh['role']     = user.role
     refresh['username'] = user.username
-    access_token  = str(refresh.access_token)
+    access_token = str(refresh.access_token)
     refresh_token = str(refresh)
 
     # CLI flow: redirect to local callback server
@@ -102,13 +102,20 @@ def github_callback(request):
             f'?access_token={access_token}'
             f'&refresh_token={refresh_token}'
             f'&username={user.username}'
+            f'&role={user.role}'
         )
 
-    # Web flow: set HTTP-only cookies
-    response = redirect('/dashboard')
-    response.set_cookie('access_token',  access_token,  httponly=True, samesite='Lax', secure=not settings.DEBUG, max_age=3 * 60)
-    response.set_cookie('refresh_token', refresh_token, httponly=True, samesite='Lax', secure=not settings.DEBUG, max_age=5 * 60)
-    return response
+    frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:3000')
+    
+    redirect_url = (
+        f'{frontend_url}/login'
+        f'?access_token={access_token}'
+        f'&refresh_token={refresh_token}'
+        f'&username={user.username}'
+        f'&role={user.role}'
+    )
+    
+    return redirect(redirect_url)
 
 
 @api_view(['POST'])
@@ -120,22 +127,25 @@ def token_refresh(request):
         return Response({'status': 'error', 'message': 'Refresh token required'}, status=400)
 
     try:
-        refresh     = RefreshToken(old_token)
-        new_access  = str(refresh.access_token)
+        refresh = RefreshToken(old_token)
+        new_access = str(refresh.access_token)
         refresh.blacklist()
 
-        user_id     = refresh.get('user_id')
-        user        = User.objects.get(id=user_id)
+        user_id = refresh.get('user_id')
+        user = User.objects.get(id=user_id)
         new_refresh_obj = RefreshToken.for_user(user)
-        new_refresh_obj['role']     = user.role
+        new_refresh_obj['role'] = user.role
         new_refresh_obj['username'] = user.username
-        new_refresh  = str(new_refresh_obj)
+        new_refresh = str(new_refresh_obj)
 
-        data     = {'status': 'success', 'access_token': new_access, 'refresh_token': new_refresh}
+        data = {'status': 'success', 'access_token': new_access, 'refresh_token': new_refresh}
         response = Response(data)
+        
+        # If using cookies, update them
         if request.COOKIES.get('refresh_token'):
-            response.set_cookie('access_token',  new_access,  httponly=True, samesite='Lax', secure=not settings.DEBUG, max_age=3 * 60)
+            response.set_cookie('access_token', new_access, httponly=True, samesite='Lax', secure=not settings.DEBUG, max_age=3 * 60)
             response.set_cookie('refresh_token', new_refresh, httponly=True, samesite='Lax', secure=not settings.DEBUG, max_age=5 * 60)
+        
         return response
     except (TokenError, User.DoesNotExist):
         return Response({'status': 'error', 'message': 'Invalid or expired refresh token'}, status=401)
@@ -149,6 +159,7 @@ def auth_logout(request):
             RefreshToken(old_token).blacklist()
         except Exception:
             pass
+    
     response = Response({'status': 'success', 'message': 'Logged out'})
     response.delete_cookie('access_token')
     response.delete_cookie('refresh_token')
@@ -159,10 +170,10 @@ def auth_logout(request):
 def me(request):
     u = request.user
     return Response({'status': 'success', 'data': {
-        'id':            str(u.id),
-        'username':      u.username,
-        'email':         u.email,
-        'avatar_url':    u.avatar_url,
-        'role':          u.role,
+        'id': str(u.id),
+        'username': u.username,
+        'email': u.email,
+        'avatar_url': u.avatar_url,
+        'role': u.role,
         'last_login_at': u.last_login_at,
     }})
